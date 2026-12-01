@@ -97,6 +97,7 @@ $("#saveTok").onclick = async () => {
 /* ---------- never lose a brain dump: draft autosave + offline outbox ---------- */
 const dump = $("#dump");
 dump.value = localStorage.getItem("draft") || "";
+if (location.hash.startsWith("#idea=")) { const t = decodeURIComponent(location.hash.slice(6)); if (t && !dump.value.includes(t)) dump.value = (dump.value ? dump.value + "\n" : "") + t; localStorage.setItem("draft", dump.value); history.replaceState(null, "", location.pathname); }
 dump.addEventListener("input", () => localStorage.setItem("draft", dump.value));
 const outbox = () => LS.get("outbox", []);
 function renderOutbox() { const o = outbox(); $("#outbox").textContent = o.length ? `📮 ${o.length} saved on this phone — sending when online…` : ""; }
