@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0a09">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Shorts">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<title>Think or Do — Shorts</title>
+<style>
+:root{--bg:#0b0a09;--card:#151311;--card2:#1c1a17;--line:#2a2724;--ink:#ECE7DF;--mut:#8f8a82;--amb:#F2B84B;--red:#ff6b5b;--grn:#5fd38d;--blu:#6aa8ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 24px)}
+h1{font-size:18px;letter-spacing:.08em;margin:6px 0 10px}h1 b{color:var(--amb)}
+.muted{color:var(--mut)}.small{font-size:13px}.hidden{display:none!important}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+textarea,input{width:100%;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}
+textarea{min-height:130px;resize:vertical}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>.grow{flex:1}
+.btn{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;font-weight:600}
+.btn.pri{background:var(--amb);color:#111;border:0}.btn.red{color:var(--red)}.btn.sm{padding:7px 10px;font-size:14px}
+.btn:disabled{opacity:.45}.btn.rec{background:var(--red);color:#fff;border:0}
+.chip{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--card2);border:1px solid var(--line);white-space:nowrap}
+.c-ready{color:var(--grn)}.c-working{color:var(--blu)}.c-failed,.c-blocked{color:var(--red)}.c-paused{color:var(--amb)}
+.item{display:flex;gap:10px;align-items:center}.item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:6px;background:var(--card2);border-radius:9px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--blu);transition:width .5s}
+video{width:100%;max-height:62vh;border-radius:12px;background:#000;display:block;margin:8px 0}
+.tabs{display:flex;gap:6px;margin:8px 0}.tabs .btn{flex:1;padding:9px}.tabs .on{border-color:var(--amb);color:var(--amb)}
+.note{border-left:3px solid var(--amb);padding:4px 8px;margin:6px 0;background:var(--card2);border-radius:6px;white-space:pre-wrap}
+.meter{font-size:12px;color:var(--mut)}.warn{color:var(--amb)}.err{color:var(--red)}
+pre{white-space:pre-wrap;font:inherit;margin:0}
+</style>
+</head>
+<body>
+<div id="setup" class="hidden">
+  <h1>THINK <b>OR</b> DO · SHORTS</h1>
+  <div class="card">
+    <p>One-time setup: paste the GitHub token for <b>thinkordo-cloud</b>. It stays on this phone only.</p>
+    <input id="tok" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="row"><button class="btn pri grow" id="saveTok">Connect</button></p>
+    <div id="tokErr" class="err"></div>
+  </div>
+</div>
+
+<div id="main" class="hidden">
+  <div class="row"><h1 class="grow">THINK <b>OR</b> DO · SHORTS</h1><span id="net" class="chip"></span></div>
+  <div id="meter" class="meter"></div>
+  <div id="banner"></div>
+
+  <div id="home">
+    <div class="card">
+      <textarea id="dump" placeholder="Brain dump your idea… (tap 🎤 to talk)"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn mic" data-for="dump">🎤</button>
+        <button class="btn grow" id="saveIdea">Save idea</button>
+        <button class="btn pri grow" id="makeShort">Make Short</button>
+      </div>
+      <div id="outbox" class="small warn"></div>
+    </div>
+    <div class="tabs"><button class="btn on" data-tab="open">Shorts</button><button class="btn" data-tab="posted">Posted</button></div>
+    <div id="list"></div>
+  </div>
+
+  <div id="detail" class="hidden"></div>
+</div>
+
+<script>
+"use strict";
+const REPO = "RyanJones0/thinkordo-cloud", API = "https://api.github.com";
+const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+let token = localStorage.getItem("gh_token") || "", issues = [], tab = "open", openN = null, pollT = null, me = null;
+const vids = {};   // issue -> {at, url, blob}
+
+async function gh(path, opt = {}) {
+  const r = await fetch(API + path, { ...opt, cache: "no-store", headers: { Authorization: "Bearer " + token, Accept: opt.accept || "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
+  const exp = r.headers.get("github-authentication-token-expiration"); if (exp) LS.set("tok_exp", exp);
+  if (r.status === 401) { showSetup("Token rejected or expired — paste a new one."); throw new Error("auth"); }
+  if (!r.ok && r.status !== 204) throw new Error(r.status + " " + (await r.text()).slice(0, 160));
+  if (opt.raw) return r;
+  return r.status === 204 ? null : r.json();
+}
+const post = (p, b, m = "POST") => gh(p, { method: m, body: JSON.stringify(b) });
+
+/* ---------- setup ---------- */
+function showSetup(msg) { $("#main").classList.add("hidden"); $("#setup").classList.remove("hidden"); $("#tokErr").textContent = msg || ""; }
+$("#saveTok").onclick = async () => {
+  token = $("#tok").value.trim();
+  try { await gh(`/repos/${REPO}`); localStorage.setItem("gh_token", token); start(); }
+  catch (e) { if (e.message !== "auth") $("#tokErr").textContent = "Couldn't reach the repo with that token: " + e.message; }
+};
+
+/* ---------- never lose a brain dump: draft autosave + offline outbox ---------- */
+const dump = $("#dump");
+dump.value = localStorage.getItem("draft") || "";
+dump.addEventListener("input", () => localStorage.setItem("draft", dump.value));
+const outbox = () => LS.get("outbox", []);
+function renderOutbox() { const o = outbox(); $("#outbox").textContent = o.length ? `📮 ${o.length} saved on this phone — sending when online…` : ""; }
+async function flush() {
+  for (const it of outbox()) {
+    try {
+      // idempotent: if an issue with this key already exists (sent but reply lost), don't create a second one
+      if (it.tried) issues = await gh(`/repos/${REPO}/issues?state=all&per_page=30&sort=created`);   // last try may have landed
+      const found = issues.find(i => (i.body || "").includes(`<!--key:${it.key}-->`));
+      LS.set("outbox", outbox().map(x => x.key === it.key ? { ...x, tried: true } : x));
+      const iss = found || await post(`/repos/${REPO}/issues`, { title: it.text.split("\n")[0].slice(0, 70) || "Idea", body: it.text + `\n\n<!--key:${it.key}-->`, labels: [it.make ? "make-short" : "idea"] });
+      LS.set("outbox", outbox().filter(x => x.key !== it.key));
+      if (it.open) openN = iss.number;
+    } catch (e) { if (e.message === "auth") return; break; }
+  }
+  renderOutbox();
+}
+async function submit(make) {
+  const text = dump.value.trim(); if (!text) return dump.focus();
+  stopMic();
+  LS.set("outbox", [...outbox(), { key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, make, open: make, at: Date.now() }]);
+  dump.value = ""; localStorage.removeItem("draft"); renderOutbox();
+  await flush(); await load();
+  if (openN) { const n = openN; openN = null; openDetail(n); }
+}
+$("#saveIdea").onclick = () => submit(false);
+$("#makeShort").onclick = () => submit(true);
+
+/* ---------- on-phone dictation (fast, no server) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+function stopMic() { if (rec) { rec.stopping = true; try { rec.sr.stop(); } catch {} rec.btn.classList.remove("rec"); rec.btn.textContent = "🎤"; rec = null; } }
+document.addEventListener("click", e => {
+  const b = e.target.closest(".mic"); if (!b) return;
+  if (!SR) return alert("Dictation isn't available here — use the keyboard's mic key.");
+  if (rec) return stopMic();
+  const ta = document.getElementById(b.dataset.for), base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+  const r = { btn: b, stopping: false, done: "", restarts: 0 };
+  const mk = () => {
+    const sr = new SR(); sr.lang = navigator.language || "en-AU"; sr.continuous = true; sr.interimResults = true;
+    sr.onresult = ev => { let fin = "", int = ""; for (const x of ev.results) (x.isFinal ? (fin += x[0].transcript) : (int += x[0].transcript));
+      ta.value = base + r.done + fin + int; r.cur = fin; ta.dispatchEvent(new Event("input")); };
+    sr.onerror = ev => { if (ev.error === "not-allowed") { alert("Allow microphone access for this app in Settings."); stopMic(); } };
+    sr.onend = () => { r.done += (r.cur || ""); r.cur = ""; if (!r.stopping && rec === r && r.restarts++ < 40) { r.sr = mk(); r.sr.start(); } else if (rec === r) stopMic(); };
+    return sr;
+  };
+  r.sr = mk(); rec = r; b.classList.add("rec"); b.textContent = "■ Stop"; r.sr.start();
+});
+
+/* ---------- data ---------- */
+const STATES = ["working", "ready", "blocked", "failed", "paused", "posted"];
+const stateOf = i => (i.labels.map(l => l.name).find(n => STATES.includes(n))) || (i.labels.some(l => ["make-short", "retry", "apply"].includes(l.name)) ? "working" : "idea");
+const LBL = { idea: "💡 Idea", working: "⏳ Making", ready: "✅ Ready", blocked: "⚠️ Check", failed: "❌ Stopped", paused: "⏸ Paused", posted: "📤 Posted" };
+async function load() {
+  const q = tab === "posted" ? "state=closed&labels=posted" : "state=open";
+  issues = await gh(`/repos/${REPO}/issues?${q}&per_page=100&sort=updated`);
+  renderList(); schedulePoll();
+}
+function renderList() {
+  $("#list").innerHTML = issues.length ? issues.map(i => { const s = stateOf(i);
+    return `<div class="card item" data-n="${i.number}"><div class="t">${esc(i.title)}</div><span class="chip c-${s}">${LBL[s]}</span></div>`; }).join("")
+    : `<div class="muted small">Nothing here yet.</div>`;
+}
+$("#list").onclick = e => { const c = e.target.closest("[data-n]"); if (c) openDetail(+c.dataset.n); };
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("on", x === b)); load(); });
+
+async function comments(n) { let all = [], p = 1; for (;;) { const b = await gh(`/repos/${REPO}/issues/${n}/comments?per_page=100&page=${p}`); all = all.concat(b); if (b.length < 100) return all; p++; } }
+const marker = c => { const m = /<!--tod:(.*?)-->/s.exec(c.body || ""); try { return m && JSON.parse(m[1]); } catch { return null; } };
+
+async function usageMeter() {
+  try {
+    const u = await (await gh(`/repos/${REPO}/contents/cloud/usage.json`, { accept: "application/vnd.github.raw", raw: true })).json();
+    const mon = new Date().toISOString().slice(0, 7), day = new Date().toISOString().slice(0, 10);
+    const rm = u.runs.filter(r => (r.at || "").startsWith(mon)), mins = rm.reduce((a, r) => a + (r.min || 0), 0);
+    const today = u.runs.filter(r => (r.at || "").startsWith(day)).length, claude = rm.reduce((a, r) => a + (r.claude || 0), 0);
+    const pc = Math.round(mins / 2000 * 100);
+    let t = `Cloud this month: ${mins}/2000 min (${pc}%, pauses at 80%) · ${today}/20 runs today · ${claude} Claude calls`;
+    const exp = LS.get("tok_exp"); if (exp) { const d = Math.round((new Date(exp) - Date.now()) / 864e5); if (d < 30) t += ` · <span class="warn">phone token expires in ${d} days</span>`; }
+    $("#meter").innerHTML = pc >= 70 ? `<span class="warn">${t}</span>` : t;
+  } catch { $("#meter").textContent = ""; }
+}
+
+/* ---------- detail ---------- */
+async function openDetail(n) {
+  openN = n; $("#home").classList.add("hidden"); const d = $("#detail"); d.classList.remove("hidden");
+  if (!d.dataset.n || +d.dataset.n !== n) d.innerHTML = `<button class="btn sm" id="back">← Back</button><div class="card muted">Loading…</div>`;
+  d.dataset.n = n; $("#back").onclick = closeDetail;
+  try { await renderDetail(n); } catch (e) { if (e.message !== "auth") d.querySelector(".card").textContent = "Couldn't load: " + e.message; }
+}
+function closeDetail() { openN = null; $("#detail").classList.add("hidden"); $("#detail").dataset.n = ""; $("#home").classList.remove("hidden"); load(); }
+
+async function renderDetail(n) {
+  const [i, cs] = await Promise.all([gh(`/repos/${REPO}/issues/${n}`), comments(n)]);
+  if (openN !== n) return;
+  const s = stateOf(i), stat = [...cs].reverse().map(marker).find(Boolean) || {}, owner = i.user.login;
+  const upto = stat.applied_upto || 0, idea = (i.body || "").replace(/<!--key:.*?-->/g, "").trim();
+  const notes = cs.filter(c => c.user.login === owner && !marker(c) && c.id > upto);
+  const stuck = s === "working" && stat.at && Date.now() - new Date(stat.at) > 40 * 60e3;
+  const pct = s === "working" && stat.pct != null ? stat.pct : null;
+  const statusText = (cs.filter(marker).pop()?.body || "").replace(/<!--tod:.*?-->/s, "").replace(/\*\*/g, "").trim();
+  const hasVid = stat.video && ["ready", "blocked", "posted"].includes(s);
+  const cap = [stat.title, "", stat.description, "", (stat.tags || []).map(t => "#" + String(t).replace(/^#/, "")).join(" ")].join("\n").trim();
+  const d = $("#detail"), keepNote = d.querySelector("#note")?.value || "";
+  d.innerHTML = `<button class="btn sm" id="back">← Back</button>
+  <div class="card"><div class="row"><b class="grow">${esc(stat.title || i.title)}</b><span class="chip c-${s}">${LBL[s]}</span></div>
+    ${statusText ? `<p class="small">${esc(statusText)}</p>` : ""}
+    ${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
+    ${stuck ? `<p class="warn small">This has been running over 40 minutes — tap Retry.</p>` : ""}
+    ${hasVid ? `<video id="vid" controls playsinline preload="auto"></video><div id="vidMsg" class="small muted">Loading video…</div>` : ""}
+    <div class="row">
+      ${hasVid ? `<button class="btn pri grow" id="share">Share to YouTube</button><button class="btn grow" id="copy">Copy caption</button>` : ""}
+      ${s === "idea" ? `<button class="btn pri grow" data-lbl="make-short">Make Short</button>` : ""}
+      ${["failed", "paused"].includes(s) || stuck ? `<button class="btn pri grow" data-lbl="retry">Retry</button>` : ""}
+    </div>
+    ${hasVid && s !== "posted" ? `<div class="row" style="margin-top:8px"><button class="btn grow" id="posted">Mark posted</button></div>` : ""}
+  </div>
+  ${["ready", "blocked"].includes(s) ? `<div class="card"><b>Changes</b>
+    ${notes.map(c => `<div class="note">${esc(c.body)}</div>`).join("") || `<div class="muted small">Type what to change (text, song, colours, scene…). Add as many notes as you like, then Apply once.</div>`}
+    <textarea id="note" style="min-height:80px;margin-top:6px" placeholder="e.g. make the punchline funnier, use a calmer song"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn mic" data-for="note">🎤</button><button class="btn grow" id="addNote">Add note</button>
+    <button class="btn pri grow" id="apply" ${notes.length ? "" : "disabled"}>Apply ${notes.length || ""} change${notes.length === 1 ? "" : "s"}</button></div></div>` : ""}
+  <div class="card small"><b>Idea</b><pre class="muted">${esc(idea)}</pre></div>
+  <div class="row">${s !== "working" ? `<button class="btn grow" data-lbl="make-short" data-confirm="Make a brand-new script for this idea? (replaces the current video)">${s === "idea" ? "" : "Remake from scratch"}</button>` : ""}
+    <button class="btn red grow" id="del">Delete</button></div>
+  ${stat.run ? `<p class="small muted">Run log: <a style="color:var(--mut)" href="${esc(stat.run)}">GitHub</a></p>` : ""}`;
+  d.querySelectorAll('[data-lbl="make-short"]').forEach(b => { if (!b.textContent.trim()) b.remove(); });
+  $("#back").onclick = closeDetail;
+  if (d.querySelector("#note")) d.querySelector("#note").value = keepNote;
+  d.querySelectorAll("[data-lbl]").forEach(b => b.onclick = async () => {
+    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+    b.disabled = true; await addLabel(n, b.dataset.lbl); renderDetail(n); schedulePoll(true);
+  });
+  const addNote = d.querySelector("#addNote");
+  if (addNote) addNote.onclick = async () => { const t = $("#note").value.trim(); if (!t) return; stopMic(); addNote.disabled = true; await post(`/repos/${REPO}/issues/${n}/comments`, { body: t }); $("#note").value = ""; renderDetail(n); };
+  const ap = d.querySelector("#apply");
+  if (ap) ap.onclick = async () => { const t = $("#note").value.trim(); stopMic(); ap.disabled = true;
+    if (t) { await post(`/repos/${REPO}/issues/${n}/comments`, { body: t }); $("#note").value = ""; }
+    await addLabel(n, "apply"); renderDetail(n); schedulePoll(true); };
+  $("#del").onclick = async () => { if (!confirm("Delete this Short?")) return; await post(`/repos/${REPO}/issues/${n}`, { state: "closed", state_reason: "not_planned" }, "PATCH"); closeDetail(); };
+  const cp = d.querySelector("#copy"); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText(cap); cp.textContent = "Copied ✓"; };
+  const pd = d.querySelector("#posted"); if (pd) pd.onclick = async () => { await addLabel(n, "posted"); await post(`/repos/${REPO}/issues/${n}`, { state: "closed", state_reason: "completed" }, "PATCH"); closeDetail(); };
+  if (hasVid) loadVideo(n, stat.at, cap);
+}
+async function addLabel(n, l) {
+  try { await gh(`/repos/${REPO}/issues/${n}/labels/${l}`, { method: "DELETE" }); } catch {}   // re-adding re-triggers the run
+  await post(`/repos/${REPO}/issues/${n}/labels`, { labels: [l] });
+}
+async function loadVideo(n, at, cap) {
+  const v = $("#vid"), msg = $("#vidMsg");
+  try {
+    if (!vids[n] || vids[n].at !== at) {
+      const b = await (await gh(`/repos/${REPO}/contents/v/${n}.mp4?ref=media`, { accept: "application/vnd.github.raw", raw: true })).blob();
+      if (vids[n]) URL.revokeObjectURL(vids[n].url);
+      vids[n] = { at, blob: new Blob([b], { type: "video/mp4" }) }; vids[n].url = URL.createObjectURL(vids[n].blob);
+    }
+    if (openN !== n || !v) return;
+    v.src = vids[n].url; msg.textContent = "";
+    const sh = $("#share"); if (sh) sh.onclick = async () => {
+      const f = new File([vids[n].blob], "short.mp4", { type: "video/mp4" });
+      navigator.clipboard.writeText(cap).catch(() => {});   // not awaited: iOS needs share() inside the tap
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
+      else { const a = document.createElement("a"); a.href = vids[n].url; a.download = "short.mp4"; a.click(); }
+    };
+  } catch (e) { if (msg) msg.textContent = "Couldn't load the video (" + e.message + "). Pull down to refresh."; }
+}
+
+/* ---------- polling: only while something is being made and the app is open ---------- */
+function schedulePoll(force) {
+  clearTimeout(pollT);
+  const busy = force || issues.some(i => stateOf(i) === "working") || outbox().length;
+  if (!busy || document.hidden) return;
+  pollT = setTimeout(async () => { try { await flush(); if (openN) await renderDetail(openN); await load(); } catch { schedulePoll(true); } }, 8000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && token) { flush().then(() => openN ? renderDetail(openN) : load()).catch(() => {}); usageMeter(); } });
+addEventListener("online", () => { $("#net").textContent = ""; flush().then(load).catch(() => {}); });
+addEventListener("offline", () => { $("#net").textContent = "offline — ideas are kept on this phone"; });
+
+async function start() {
+  $("#setup").classList.add("hidden"); $("#main").classList.remove("hidden"); renderOutbox();
+  if (!navigator.onLine) $("#net").textContent = "offline — ideas are kept on this phone";
+  try { await load(); await flush(); usageMeter(); } catch (e) { if (e.message !== "auth") $("#banner").innerHTML = `<div class="card warn small">Can't reach GitHub right now. Ideas you make are kept on this phone and sent automatically.</div>`; }
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+token ? start() : showSetup();
+</script>
+</body>
+</html>
